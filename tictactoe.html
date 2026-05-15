@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tic Tac Toe</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a2e;
+      font-family: 'Segoe UI', sans-serif;
+      color: #eee;
+    }
+
+    h1 {
+      font-size: 2.5rem;
+      letter-spacing: 4px;
+      margin-bottom: 1.5rem;
+      color: #e94560;
+    }
+
+    #status {
+      font-size: 1.2rem;
+      margin-bottom: 1.5rem;
+      height: 1.8rem;
+      color: #a8dadc;
+    }
+
+    #board {
+      display: grid;
+      grid-template-columns: repeat(3, 110px);
+      grid-template-rows: repeat(3, 110px);
+      gap: 8px;
+    }
+
+    .cell {
+      background: #16213e;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 3rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+      user-select: none;
+    }
+
+    .cell:hover:not(.taken) {
+      background: #0f3460;
+      transform: scale(1.04);
+    }
+
+    .cell.x { color: #e94560; }
+    .cell.o { color: #a8dadc; }
+
+    .cell.win {
+      background: #0f3460;
+      animation: pulse 0.5s ease;
+    }
+
+    @keyframes pulse {
+      0%   { transform: scale(1); }
+      50%  { transform: scale(1.12); }
+      100% { transform: scale(1); }
+    }
+
+    #score {
+      display: flex;
+      gap: 2rem;
+      margin-top: 2rem;
+      font-size: 1rem;
+    }
+
+    .score-box {
+      text-align: center;
+      background: #16213e;
+      padding: 0.6rem 1.4rem;
+      border-radius: 10px;
+    }
+
+    .score-box span {
+      display: block;
+      font-size: 1.8rem;
+      font-weight: 700;
+    }
+
+    .score-box.x-score span { color: #e94560; }
+    .score-box.o-score span { color: #a8dadc; }
+    .score-box.draw-score span { color: #888; }
+
+    #reset {
+      margin-top: 2rem;
+      padding: 0.7rem 2rem;
+      font-size: 1rem;
+      background: #e94560;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    #reset:hover { background: #c73652; transform: scale(1.04); }
+
+    #mode-toggle {
+      margin-top: 1rem;
+      padding: 0.5rem 1.5rem;
+      font-size: 0.9rem;
+      background: #0f3460;
+      color: #a8dadc;
+      border: 1px solid #a8dadc44;
+      border-radius: 8px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: background 0.15s;
+    }
+
+    #mode-toggle:hover { background: #1a4a80; }
+  </style>
+</head>
+<body>
+
+<h1>TIC TAC TOE</h1>
+<div id="status">Player X's turn</div>
+
+<div id="board">
+  <div class="cell" data-i="0"></div>
+  <div class="cell" data-i="1"></div>
+  <div class="cell" data-i="2"></div>
+  <div class="cell" data-i="3"></div>
+  <div class="cell" data-i="4"></div>
+  <div class="cell" data-i="5"></div>
+  <div class="cell" data-i="6"></div>
+  <div class="cell" data-i="7"></div>
+  <div class="cell" data-i="8"></div>
+</div>
+
+<div id="score">
+  <div class="score-box x-score">X <span id="score-x">0</span></div>
+  <div class="score-box draw-score">Draws <span id="score-d">0</span></div>
+  <div class="score-box o-score">O <span id="score-o">0</span></div>
+</div>
+
+<button id="reset">New Game</button>
+<button id="mode-toggle">vs Computer: OFF</button>
+
+<script>
+  const WINS = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
+
+  let board, current, gameOver, vsComputer;
+  let scores = { X: 0, O: 0, D: 0 };
+
+  const cells = document.querySelectorAll('.cell');
+  const status = document.getElementById('status');
+  const scoreX = document.getElementById('score-x');
+  const scoreO = document.getElementById('score-o');
+  const scoreD = document.getElementById('score-d');
+  const modeBtn = document.getElementById('mode-toggle');
+
+  vsComputer = false;
+
+  function init() {
+    board = Array(9).fill('');
+    current = 'X';
+    gameOver = false;
+    cells.forEach(c => {
+      c.textContent = '';
+      c.className = 'cell';
+    });
+    status.textContent = "Player X's turn";
+  }
+
+  function checkWin(b, p) {
+    return WINS.find(line => line.every(i => b[i] === p)) || null;
+  }
+
+  function checkDraw(b) {
+    return b.every(v => v !== '');
+  }
+
+  function applyMove(index, player) {
+    board[index] = player;
+    const cell = cells[index];
+    cell.textContent = player;
+    cell.classList.add(player.toLowerCase(), 'taken');
+
+    const win = checkWin(board, player);
+    if (win) {
+      win.forEach(i => cells[i].classList.add('win'));
+      status.textContent = `Player ${player} wins!`;
+      scores[player]++;
+      updateScore();
+      gameOver = true;
+      return;
+    }
+    if (checkDraw(board)) {
+      status.textContent = "It's a draw!";
+      scores.D++;
+      updateScore();
+      gameOver = true;
+      return;
+    }
+    current = player === 'X' ? 'O' : 'X';
+    status.textContent = vsComputer && current === 'O'
+      ? "Computer is thinking..."
+      : `Player ${current}'s turn`;
+  }
+
+  function computerMove() {
+    const move = bestMove(board);
+    if (move !== -1) applyMove(move, 'O');
+  }
+
+  function bestMove(b) {
+    let best = -Infinity, move = -1;
+    for (let i = 0; i < 9; i++) {
+      if (b[i] === '') {
+        b[i] = 'O';
+        const score = minimax(b, false, -Infinity, Infinity);
+        b[i] = '';
+        if (score > best) { best = score; move = i; }
+      }
+    }
+    return move;
+  }
+
+  function minimax(b, isMax, alpha, beta) {
+    if (checkWin(b, 'O')) return 10;
+    if (checkWin(b, 'X')) return -10;
+    if (checkDraw(b)) return 0;
+    let best = isMax ? -Infinity : Infinity;
+    for (let i = 0; i < 9; i++) {
+      if (b[i] === '') {
+        b[i] = isMax ? 'O' : 'X';
+        const score = minimax(b, !isMax, alpha, beta);
+        b[i] = '';
+        if (isMax) { best = Math.max(best, score); alpha = Math.max(alpha, best); }
+        else        { best = Math.min(best, score); beta  = Math.min(beta,  best); }
+        if (beta <= alpha) break;
+      }
+    }
+    return best;
+  }
+
+  function updateScore() {
+    scoreX.textContent = scores.X;
+    scoreO.textContent = scores.O;
+    scoreD.textContent = scores.D;
+  }
+
+  cells.forEach(cell => {
+    cell.addEventListener('click', () => {
+      const i = +cell.dataset.i;
+      if (gameOver || board[i] !== '') return;
+      if (vsComputer && current === 'O') return;
+      applyMove(i, current);
+      if (!gameOver && vsComputer && current === 'O') {
+        setTimeout(computerMove, 400);
+      }
+    });
+  });
+
+  document.getElementById('reset').addEventListener('click', init);
+
+  modeBtn.addEventListener('click', () => {
+    vsComputer = !vsComputer;
+    modeBtn.textContent = `vs Computer: ${vsComputer ? 'ON' : 'OFF'}`;
+    init();
+  });
+
+  init();
+</script>
+</body>
+</html>

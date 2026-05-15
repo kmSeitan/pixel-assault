@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>PIXEL ASSAULT</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;display:flex;justify-content:center;align-items:center;min-height:100vh;overflow:hidden}
+#wrap{position:relative;width:960px;height:540px;box-shadow:inset 0 0 80px rgba(0,0,0,.7),0 0 40px rgba(0,80,255,.15)}
+#c{display:block;width:960px;height:540px;image-rendering:pixelated;cursor:crosshair}
+#crt{position:absolute;inset:0;background:repeating-linear-gradient(to bottom,transparent 0px,transparent 1px,rgba(0,0,0,.14) 1px,rgba(0,0,0,.14) 2px);pointer-events:none;z-index:10}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="480" height="270"></canvas>
+  <div id="crt"></div>
+</div>
+<script>
+'use strict';
+
+// ── CONSTANTS ─────────────────────────────────────────────────────────────────
+const W = 480, H = 270, SS = 2; // canvas dims, sprite scale
+
+// ── PALETTE ───────────────────────────────────────────────────────────────────
+const P = {
+  0:null,
+  1:'#f0d8b0', // skin light
+  2:'#c8a070', // skin
+  3:'#383858', // dark pants/boots
+  4:'#111111', // outline
+  5:'#e83030', // enemy red
+  6:'#881010', // enemy dark red
+  7:'#2868e8', // player blue
+  8:'#102090', // player dark blue
+  9:'#f0d020', // yellow (gun/bullet)
+  10:'#ffffff', // white
+  11:'#e87020', // charger orange
+  12:'#803010', // charger dark orange
+  13:'#30d030', // green HUD
+  14:'#e83030', // red HUD
+  15:'#909090', // gun metal
+  16:'#c0c0c0', // light grey
+};
+
+// ── SPRITES ───────────────────────────────────────────────────────────────────
+// All sprites: flat arrays, palette index per pixel, row-major
+// Player: 8 wide × 12 tall = 96 values
+// Enemy:  8 wide × 10 tall = 80 values
+
+const SP = {};
+function def(k,w,h,d){ SP[k]={w,h,d}; }
+
+// ─ Player sprites ─
+// Walk cycle: 4 frames. Directions: down, up, left (right = flipX of left)
+// Layout: rows 0-1 head, 2-5 torso+gun, 6-7 belt, 8-11 legs
+
+// head rows (shared for down)
+const PH_D = [
+  0,0,4,4,4,4,0,0,
+  0,4,1,2,2,1,4,0,
+];
+// head rows (up = back of head)
+const PH_U = [
+  0,0,4,4,4,4,0,0,
+  0,4,4,4,4,4,4,0,
+];
+// torso + gun pointing down/up
+const PT_DU = [
+  0,4,7,7,7,7,4,0,
+  4,7,7,7,7,7,7,4,
+  4,7,7,7,7,7,9,4,
+  0,4,8,8,8,8,4,0,
+];
+// belt
+const PB = [
+  0,4,3,3,3,3,4,0,
+  0,4,3,3,3,3,4,0,
+];
+// leg frames for down/up (rows 8-11)
+const PL_DU = [
+  [0,4,3,0,0,3,4,0, 0,4,3,0,0,3,4,0, 0,4,3,0,0,3,4,0, 0,0,4,4,4,4,0,0], // f0 idle
+  [0,4,4,0,0,3,4,0, 0,4,4,0,0,3,4,0, 4,4,3,0,0,3,0,0, 0,4,4,4,0,4,0,0], // f1
+  [0,4,3,0,0,3,4,0, 0,4,3,0,0,3,4,0, 0,4,3,0,0,3,4,0, 0,0,4,4,4,4,0,0], // f2 idle
+  [0,4,3,0,0,4,4,0, 0,4,3,0,0,4,4,0, 0,0,3,0,0,3,4,4, 0,0,4,0,4,4,4,0], // f3
+];
+
+for(let f=0;f<4;f++){
+  def(`pd${f}`,8,12,[...PH_D,...PT_DU,...PB,...PL_DU[f]]);
+  def(`pu${f}`,8,12,[...PH_U,...PT_DU,...PB,...PL_DU[f]]);
+}
+
+// left-facing player
+const PH_L = [
+  0,0,4,4,4,0,0,0,
+  0,4,1,2,4,0,0,0,
+];
+const PT_L = [
+  0,4,7,7,4,0,0,0,
+  4,7,7,7,7,4,0,0,
+  4,7,7,7,9,9,4,0,
+  0,4,8,8,4,0,0,0,
+];
+const PB_L = [
+  0,4,3,3,4,0,0,0,
+  0,4,3,3,4,0,0,0,
+];
+const PL_L = [
+  [0,4,3,4,0,0,0,0, 0,4,3,4,0,0,0,0, 0,4,3,4,0,0,0,0, 0,0,4,4,0,0,0,0], // f0
+  [0,4,4,3,4,0,0,0, 0,4,4,3,4,0,0,0, 0,0,4,3,4,0,0,0, 0,0,4,4,4,0,0,0], // f1
+  [0,4,3,4,0,0,0,0, 0,4,3,4,0,0,0,0, 0,4,3,4,0,0,0,0, 0,0,4,4,0,0,0,0], // f2
+  [0,0,3,4,4,0,0,0, 0,0,3,4,4,0,0,0, 0,0,3,4,0,4,0,0, 0,0,4,4,0,0,0,0], // f3
+];
+
+for(let f=0;f<4;f++){
+  def(`pl${f}`,8,12,[...PH_L,...PT_L,...PB_L,...PL_L[f]]);
+}
+
+// ─ Enemy sprites (8×10 = 80 values each) ─
+
+// Walker (type A) — red
+const EA_HEAD = [
+  0,4,5,5,5,5,4,0,
+  4,5,6,5,5,6,5,4,
+];
+const EA_BODY = [
+  4,5,5,5,5,5,5,4,
+  4,6,5,5,5,5,6,4,
+  0,4,5,5,5,5,4,0,
+  0,4,6,4,4,6,4,0,
+];
+const EA_LEGS = [
+  [0,4,6,0,0,6,4,0, 0,4,4,0,0,4,4,0, 0,4,6,0,0,6,4,0, 0,4,4,0,0,4,4,0], // f0
+  [4,4,6,0,0,6,0,0, 0,4,4,0,0,0,4,0, 4,4,6,0,0,6,0,0, 0,4,4,0,0,0,4,0], // f1
+  [0,4,6,0,0,6,4,0, 0,4,4,0,0,4,4,0, 0,4,6,0,0,6,4,0, 0,4,4,0,0,4,4,0], // f2
+  [0,0,6,0,0,6,4,4, 0,4,0,0,0,4,4,0, 0,0,6,0,0,6,4,4, 0,4,0,0,0,4,4,0], // f3
+];
+for(let f=0;f<4;f++) def(`ea${f}`,8,10,[...EA_HEAD,...EA_BODY,...EA_LEGS[f]]);
+def('ea_dead',8,10,[
+  0,5,0,5,5,0,5,0,
+  5,6,5,0,0,5,6,5,
+  0,5,5,5,5,5,5,0,
+  0,0,5,6,6,5,0,0,
+  0,5,0,0,0,0,5,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+]);
+
+// Shooter (type B) — dark red + gun
+const EB_HEAD = [
+  0,4,6,6,6,6,4,0,
+  4,6,5,6,6,5,6,4,
+];
+const EB_BODY = [
+  4,6,6,6,6,6,6,4,
+  4,6,6,6,6,15,15,4,
+  0,4,6,6,6,15,4,0,
+  0,4,6,4,4,6,4,0,
+];
+for(let f=0;f<4;f++) def(`eb${f}`,8,10,[...EB_HEAD,...EB_BODY,...EA_LEGS[f]]);
+def('eb_dead',8,10,[
+  0,6,0,6,6,0,6,0,
+  6,5,6,0,0,6,5,6,
+  0,6,6,6,6,6,6,0,
+  0,0,6,5,5,6,0,0,
+  0,6,0,0,0,0,6,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+]);
+
+// Charger (type C) — orange, bulky
+const EC_HEAD = [
+  0,4,11,11,11,11,4,0,
+  4,11,12,11,11,12,11,4,
+];
+const EC_BODY = [
+  4,11,11,11,11,11,11,4,
+  4,12,11,11,11,11,12,4,
+  4,11,11,11,11,11,11,4,
+  0,4,12,4,4,12,4,0,
+];
+const EC_LEGS = [
+  [0,4,12,0,0,12,4,0, 0,4,4,0,0,4,4,0, 0,4,12,0,0,12,4,0, 0,4,4,0,0,4,4,0],
+  [4,4,12,0,0,12,0,0, 0,4,4,0,0,0,4,0, 4,4,12,0,0,12,0,0, 0,4,4,0,0,0,4,0],
+  [0,4,12,0,0,12,4,0, 0,4,4,0,0,4,4,0, 0,4,12,0,0,12,4,0, 0,4,4,0,0,4,4,0],
+  [0,0,12,0,0,12,4,4, 0,4,0,0,0,4,4,0, 0,0,12,0,0,12,4,4, 0,4,0,0,0,4,4,0],
+];
+for(let f=0;f<4;f++) def(`ec${f}`,8,10,[...EC_HEAD,...EC_BODY,...EC_LEGS[f]]);
+def('ec_dead',8,10,[
+  0,11,0,11,11,0,11,0,
+  11,12,11,0,0,11,12,11,
+  0,11,11,11,11,11,11,0,
+  0,0,11,12,12,11,0,0,
+  0,11,0,0,0,0,11,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,
+]);
+
+// ── SPRITE RENDERER ───────────────────────────────────────────────────────────
+function drawSprite(ctx, key, cx, cy, flipX){
+  const s = SP[key]; if(!s) return;
+  const ox = Math.floor(cx - s.w*SS/2);
+  const oy = Math.floor(cy - s.h*SS/2);
+  for(let r=0;r<s.h;r++){
+    for(let c=0;c<s.w;c++){
+      const ci = s.d[r*s.w+c]; if(!ci) continue;
+      ctx.fillStyle = P[ci];
+      const dc = flipX ? s.w-1-c : c;
+      ctx.fillRect(ox+dc*SS, oy+r*SS, SS, SS);
+    }
+  }
+}
+
+// ── BITMAP FONT (5×7) ─────────────────────────────────────────────────────────
+const FONT = {
+  ' ':[0,0,0,0,0,0,0],
+  'A':[0xe,0x11,0x11,0x1f,0x11,0x11,0x11],
+  'B':[0x1e,0x11,0x11,0x1e,0x11,0x11,0x1e],
+  'C':[0xe,0x11,0x10,0x10,0x10,0x11,0xe],
+  'D':[0x1e,0x11,0x11,0x11,0x11,0x11,0x1e],
+  'E':[0x1f,0x10,0x10,0x1e,0x10,0x10,0x1f],
+  'F':[0x1f,0x10,0x10,0x1e,0x10,0x10,0x10],
+  'G':[0xe,0x11,0x10,0x17,0x11,0x11,0xf],
+  'H':[0x11,0x11,0x11,0x1f,0x11,0x11,0x11],
+  'I':[0xe,0x4,0x4,0x4,0x4,0x4,0xe],
+  'J':[0x7,0x2,0x2,0x2,0x2,0x12,0xc],
+  'K':[0x11,0x12,0x14,0x18,0x14,0x12,0x11],
+  'L':[0x10,0x10,0x10,0x10,0x10,0x10,0x1f],
+  'M':[0x11,0x1b,0x15,0x15,0x11,0x11,0x11],
+  'N':[0x11,0x19,0x15,0x13,0x11,0x11,0x11],
+  'O':[0xe,0x11,0x11,0x11,0x11,0x11,0xe],
+  'P':[0x1e,0x11,0x11,0x1e,0x10,0x10,0x10],
+  'Q':[0xe,0x11,0x11,0x11,0x15,0x12,0xd],
+  'R':[0x1e,0x11,0x11,0x1e,0x14,0x12,0x11],
+  'S':[0xf,0x10,0x10,0xe,0x1,0x1,0x1e],
+  'T':[0x1f,0x4,0x4,0x4,0x4,0x4,0x4],
+  'U':[0x11,0x11,0x11,0x11,0x11,0x11,0xe],
+  'V':[0x11,0x11,0x11,0x11,0x11,0xa,0x4],
+  'W':[0x11,0x11,0x15,0x15,0x15,0x15,0xa],
+  'X':[0x11,0x11,0xa,0x4,0xa,0x11,0x11],
+  'Y':[0x11,0x11,0xa,0x4,0x4,0x4,0x4],
+  'Z':[0x1f,0x1,0x2,0x4,0x8,0x10,0x1f],
+  '0':[0xe,0x11,0x13,0x15,0x19,0x11,0xe],
+  '1':[0x4,0xc,0x4,0x4,0x4,0x4,0xe],
+  '2':[0xe,0x11,0x1,0x2,0x4,0x8,0x1f],
+  '3':[0x1f,0x2,0x4,0x6,0x1,0x11,0xe],
+  '4':[0x2,0x6,0xa,0x12,0x1f,0x2,0x2],
+  '5':[0x1f,0x10,0x1e,0x1,0x1,0x11,0xe],
+  '6':[0x6,0x8,0x10,0x1e,0x11,0x11,0xe],
+  '7':[0x1f,0x1,0x2,0x4,0x4,0x4,0x4],
+  '8':[0xe,0x11,0x11,0xe,0x11,0x11,0xe],
+  '9':[0xe,0x11,0x11,0xf,0x1,0x2,0xc],
+  ':':[0,0x4,0x4,0,0x4,0x4,0],
+  '/':[0x1,0x2,0x2,0x4,0x8,0x8,0x10],
+  '!':[0x4,0x4,0x4,0x4,0x4,0,0x4],
+  '-':[0,0,0,0x1f,0,0,0],
+  '.':[0,0,0,0,0,0,0x4],
+};
+
+function drawText(ctx, str, x, y, color, sc=1){
+  ctx.fillStyle = color;
+  let cx = x;
+  for(const ch of str.toUpperCase()){
+    const g = FONT[ch]||FONT[' '];
+    for(let r=0;r<7;r++)
+      for(let c=0;c<5;c++)
+        if(g[r]&(1<<(4-c))) ctx.fillRect(cx+c*sc, y+r*sc, sc, sc);
+    cx += 6*sc;
+  }
+}
+function tw(str, sc=1){ return str.length*6*sc; }
+
+// ── INPUT ─────────────────────────────────────────────────────────────────────
+const input = {
+  keys: new Set(),
+  mouse: {x:W/2,y:H/2,justClicked:false},
+  init(){
+    window.addEventListener('keydown', e=>{ this.keys.add(e.code); e.preventDefault(); });
+    window.addEventListener('keyup',   e=> this.keys.delete(e.code));
+    const canvas = document.getElementById('c');
+    window.addEventListener('mousemove', e=>{
+      const r = canvas.getBoundingClientRect();
+      this.mouse.x = (e.clientX-r.left)*(W/r.width);
+      this.mouse.y = (e.clientY-r.top)*(H/r.height);
+    });
+    window.addEventListener('mousedown', ()=> this.mouse.justClicked=true);
+    canvas.addEventListener('contextmenu', e=>e.preventDefault());
+  },
+  flush(){ this.mouse.justClicked=false; },
+  key(c){ return this.keys.has(c); }
+};
+
+// ── ENTITIES ──────────────────────────────────────────────────────────────────
+class Player {
+  constructor(){ this.reset(); }
+  reset(){
+    this.x=W/2; this.y=H/2;
+    this.hp=100; this.maxHp=100;
+    this.ammo=30; this.maxAmmo=30;
+    this.speed=95;
+    this.dir='d'; // d=down u=up l=left r=right
+    this.frame=0; this.ftimer=0;
+    this.shootCD=0;
+    this.dead=false; this.deadTimer=0;
+    this.hitFlash=0;
+  }
+  update(dt, bullets){
+    if(this.dead){ this.deadTimer+=dt; return; }
+    if(this.hitFlash>0) this.hitFlash-=dt;
+    let vx=0,vy=0;
+    if(input.key('ArrowLeft')||input.key('KeyA'))  vx-=1;
+    if(input.key('ArrowRight')||input.key('KeyD')) vx+=1;
+    if(input.key('ArrowUp')||input.key('KeyW'))    vy-=1;
+    if(input.key('ArrowDown')||input.key('KeyS'))  vy+=1;
+    if(vx&&vy){ vx*=0.707; vy*=0.707; }
+    this.x = Math.max(8,Math.min(W-8, this.x+vx*this.speed*dt));
+    this.y = Math.max(8,Math.min(H-8, this.y+vy*this.speed*dt));
+    if(vx||vy){
+      if(Math.abs(vx)>=Math.abs(vy)) this.dir=vx>0?'r':'l';
+      else this.dir=vy>0?'d':'u';
+      this.ftimer+=dt;
+      if(this.ftimer>0.12){ this.ftimer=0; this.frame=(this.frame+1)%4; }
+    } else { this.frame=0; this.ftimer=0; }
+    if(this.shootCD>0) this.shootCD-=dt;
+    if(input.mouse.justClicked && this.shootCD<=0 && this.ammo>0){
+      const ang=Math.atan2(input.mouse.y-this.y, input.mouse.x-this.x);
+      bullets.push(new Bullet(this.x,this.y,ang,'player',25));
+      this.ammo--; this.shootCD=0.18;
+    }
+    if(this.hp<=0){ this.dead=true; this.hp=0; }
+  }
+  hit(dmg){ if(this.dead)return; this.hp=Math.max(0,this.hp-dmg); this.hitFlash=0.15; }
+  draw(ctx){
+    const d=this.dir;
+    const flipX = d==='r';
+    const sprDir = d==='r'?'l':d;
+    drawSprite(ctx, `p${sprDir}${this.frame}`, this.x, this.y, flipX);
+    if(this.hitFlash>0){
+      ctx.globalAlpha=this.hitFlash*4*0.3;
+      ctx.fillStyle='#ff4040';
+      ctx.fillRect(this.x-8,this.y-12,16,24);
+      ctx.globalAlpha=1;
+    }
+    // aim dot
+    const ang=Math.atan2(input.mouse.y-this.y, input.mouse.x-this.x);
+    const fx=this.x+Math.cos(ang)*10, fy=this.y+Math.sin(ang)*10;
+    ctx.fillStyle=P[9]; ctx.fillRect(fx-1,fy-1,2,2);
+  }
+}
+
+class Bullet {
+  constructor(x,y,ang,owner,dmg){
+    this.x=x; this.y=y;
+    const spd=owner==='player'?230:110;
+    this.vx=Math.cos(ang)*spd; this.vy=Math.sin(ang)*spd;
+    this.owner=owner; this.dmg=dmg;
+    this.life=2.0; this.active=true;
+  }
+  update(dt){
+    this.x+=this.vx*dt; this.y+=this.vy*dt; this.life-=dt;
+    if(this.life<=0||this.x<-5||this.x>W+5||this.y<-5||this.y>H+5) this.active=false;
+  }
+  draw(ctx){
+    if(this.owner==='player'){
+      ctx.fillStyle=P[9]; ctx.fillRect(this.x-2,this.y-2,4,4);
+      ctx.fillStyle=P[10]; ctx.fillRect(this.x-1,this.y-1,2,2);
+    } else {
+      ctx.fillStyle=P[14]; ctx.fillRect(this.x-2,this.y-2,4,4);
+      ctx.fillStyle=P[11]; ctx.fillRect(this.x-1,this.y-1,2,2);
+    }
+  }
+}
+
+class Particle {
+  constructor(x,y,col,spd,ang,life,sz=2){
+    this.x=x; this.y=y;
+    this.vx=Math.cos(ang)*spd; this.vy=Math.sin(ang)*spd;
+    this.col=col; this.life=life; this.maxLife=life; this.sz=sz; this.active=true;
+  }
+  update(dt){ this.x+=this.vx*dt; this.y+=this.vy*dt; this.vx*=0.93; this.vy*=0.93; this.life-=dt; if(this.life<=0)this.active=false; }
+  draw(ctx){ ctx.globalAlpha=Math.max(0,this.life/this.maxLife); ctx.fillStyle=this.col; ctx.fillRect(this.x,this.y,this.sz,this.sz); ctx.globalAlpha=1; }
+}
+
+function burst(x,y,cols,parts,count=10){
+  for(let i=0;i<count;i++){
+    const ang=Math.random()*Math.PI*2, spd=30+Math.random()*110, life=0.3+Math.random()*0.5;
+    parts.push(new Particle(x,y,cols[Math.floor(Math.random()*cols.length)],spd,ang,life));
+  }
+}
+
+class Enemy {
+  constructor(x,y,type,mult){
+    this.x=x; this.y=y; this.type=type;
+    this.frame=0; this.ftimer=0;
+    this.dead=false; this.deadTimer=0;
+    this.active=true;
+    this.scd=0; // shoot cooldown
+    this.chargeT=0; this.chargeCD=0;
+    if(type==='walker'){ this.hp=30; this.maxHp=30; this.spd=42*mult; }
+    else if(type==='shooter'){ this.hp=20; this.maxHp=20; this.spd=36*mult; this.scd=1+Math.random(); }
+    else { this.hp=50; this.maxHp=50; this.baseSpd=26*mult; this.spd=this.baseSpd; }
+  }
+  update(dt,px,py,bullets,parts){
+    if(this.dead){ this.deadTimer+=dt; if(this.deadTimer>0.45)this.active=false; return; }
+    const dx=px-this.x, dy=py-this.y;
+    const dist=Math.hypot(dx,dy)+0.001;
+    const ang=Math.atan2(dy,dx);
+    if(this.type==='walker'){
+      this.x+=Math.cos(ang)*this.spd*dt;
+      this.y+=Math.sin(ang)*this.spd*dt;
+    } else if(this.type==='shooter'){
+      if(dist>110){ this.x+=Math.cos(ang)*this.spd*dt; this.y+=Math.sin(ang)*this.spd*dt; }
+      this.scd-=dt;
+      if(this.scd<=0&&dist<220){ bullets.push(new Bullet(this.x,this.y,ang,'enemy',10)); this.scd=1.5; }
+    } else { // charger
+      this.chargeCD-=dt;
+      if(this.chargeT>0){
+        this.chargeT-=dt;
+        this.x+=Math.cos(ang)*200*dt; this.y+=Math.sin(ang)*200*dt;
+      } else if(dist<160&&this.chargeCD<=0){
+        this.chargeT=0.75; this.chargeCD=1.5;
+      } else {
+        this.x+=Math.cos(ang)*this.baseSpd*dt; this.y+=Math.sin(ang)*this.baseSpd*dt;
+      }
+    }
+    this.ftimer+=dt; if(this.ftimer>0.15){ this.ftimer=0; this.frame=(this.frame+1)%4; }
+  }
+  hit(dmg,parts){
+    this.hp-=dmg;
+    if(this.hp<=0&&!this.dead){
+      this.dead=true; this.hp=0;
+      const cols=this.type==='charger'?[P[11],P[12],'#ff9900']:
+                 this.type==='shooter'?[P[6],'#aa0000','#440000']:
+                 [P[5],P[6],'#cc2020'];
+      burst(this.x,this.y,cols,parts,10+Math.floor(Math.random()*5));
+      return true;
+    }
+    return false;
+  }
+  draw(ctx){
+    const pre=this.type==='walker'?'ea':this.type==='shooter'?'eb':'ec';
+    drawSprite(ctx, this.dead?`${pre}_dead`:`${pre}${this.frame}`, this.x, this.y);
+  }
+}
+
+// ── COLLISION ─────────────────────────────────────────────────────────────────
+function overlap(ax,ay,aw,ah,bx,by,bw,bh){
+  return Math.abs(ax-bx)<(aw+bw)/2 && Math.abs(ay-by)<(ah+bh)/2;
+}
+
+// ── SPAWN SYSTEM ──────────────────────────────────────────────────────────────
+class SpawnSystem {
+  reset(waves,mult){
+    this.waves=waves; this.mult=mult;
+    this.wi=0; this.left=0; this.st=0.8; this.si=2.0; this.wt=[]; this.done=false;
+    this._loadWave();
+  }
+  _loadWave(){
+    if(this.wi>=this.waves.length){ this.done=true; return; }
+    const w=this.waves[this.wi]; this.left=w.count; this.si=w.interval; this.wt=w.types; this.st=0.6;
+  }
+  get waveNum(){ return Math.min(this.wi+1,this.waves.length); }
+  get waveTotal(){ return this.waves.length; }
+  update(dt,enemies){
+    if(this.done) return;
+    if(this.left===0 && enemies.filter(e=>!e.dead&&e.active).length===0){ this.wi++; this._loadWave(); return; }
+    if(this.left<=0) return;
+    this.st-=dt;
+    if(this.st<=0){ this._spawn(enemies); this.st=this.si; }
+  }
+  _spawn(enemies){
+    if(this.left<=0) return; this.left--;
+    const type=this.wt[Math.floor(Math.random()*this.wt.length)];
+    const side=Math.floor(Math.random()*4);
+    let x,y;
+    if(side===0){x=Math.random()*W;y=-8;}
+    else if(side===1){x=Math.random()*W;y=H+8;}
+    else if(side===2){x=-8;y=Math.random()*H;}
+    else{x=W+8;y=Math.random()*H;}
+    enemies.push(new Enemy(x,y,type,this.mult));
+  }
+}
+
+// ── STORAGE ───────────────────────────────────────────────────────────────────
+const Store={
+  get(){ return parseInt(localStorage.getItem('pxAssaultHi')||'0',10); },
+  set(s){ if(s>this.get()){localStorage.setItem('pxAssaultHi',String(s));return true;} return false; }
+};
+
+// ── LEVEL DEFS ────────────────────────────────────────────────────────────────
+const LEVELS=[
+  {id:1,name:'ZONE 1',bg:'#080818',floor:'#0b0b1e',grid:'#14143a',mult:1.0,ammo:30,
+   waves:[{count:6,types:['walker'],interval:2.0},{count:8,types:['walker'],interval:1.5},{count:10,types:['walker'],interval:1.2}]},
+  {id:2,name:'ZONE 2',bg:'#081200',floor:'#0b1800',grid:'#183000',mult:1.3,ammo:25,
+   waves:[{count:8,types:['walker','shooter'],interval:1.5},{count:10,types:['walker','shooter'],interval:1.2},{count:12,types:['shooter'],interval:1.0}]},
+  {id:3,name:'ZONE 3',bg:'#180000',floor:'#1e0000',grid:'#360000',mult:1.6,ammo:20,
+   waves:[{count:10,types:['walker','shooter','charger'],interval:1.2},{count:12,types:['shooter','charger'],interval:1.0},{count:15,types:['charger'],interval:0.8}]},
+];
+
+// ── CANVAS / CTX ──────────────────────────────────────────────────────────────
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+ctx.imageSmoothingEnabled=false;
+
+// ── SCENE MANAGER ─────────────────────────────────────────────────────────────
+let scene=null;
+
+function goMenu(){ scene=new MenuScene(); }
+function goGame(li,score=0){ scene=new GameScene(li,score); }
+function goTransition(score,li){ scene=new TransitionScene(score,li); }
+function goGameOver(score){ scene=new GameOverScene(score); }
+function goVictory(score){ scene=new VictoryScene(score); }
+
+// ── MENU SCENE ────────────────────────────────────────────────────────────────
+class MenuScene {
+  constructor(){
+    this.stars=Array.from({length:35},()=>({x:Math.random()*W,y:Math.random()*H,spd:0.2+Math.random()*0.6,sz:Math.random()<0.25?2:1}));
+    this.blink=true; this.bt=0;
+    this.demoEnemies=[];
+    for(let i=0;i<4;i++) this.demoEnemies.push({x:40+i*100,y:200,f:0,ft:0,t:['walker','shooter','walker','charger'][i]});
+  }
+  update(dt){
+    this.bt+=dt; if(this.bt>0.5){this.bt=0;this.blink=!this.blink;}
+    for(const s of this.stars){s.y+=s.spd;if(s.y>H){s.y=0;s.x=Math.random()*W;}}
+    for(const e of this.demoEnemies){e.ft+=dt;if(e.ft>0.15){e.ft=0;e.f=(e.f+1)%4;}}
+    if(input.key('Enter')||input.mouse.justClicked) goGame(0);
+  }
+  draw(){
+    ctx.fillStyle='#060612'; ctx.fillRect(0,0,W,H);
+    for(const s of this.stars){ctx.fillStyle=`rgba(255,255,255,${0.3+s.sz*0.3})`;ctx.fillRect(s.x,s.y,s.sz,s.sz);}
+
+    // title
+    const title='PIXEL ASSAULT'; const ts=3;
+    const tx=Math.floor((W-tw(title,ts))/2);
+    // shadow
+    drawText(ctx,title,tx+1,56,'#662200',ts);
+    drawText(ctx,title,tx,55,P[9],ts);
+    drawText(ctx,'TOP-DOWN SHOOTER',Math.floor((W-tw('TOP-DOWN SHOOTER',1))/2),82,'#6666aa',1);
+
+    if(this.blink) drawText(ctx,'PRESS ENTER OR CLICK TO START',Math.floor((W-tw('PRESS ENTER OR CLICK TO START',1))/2),105,'#ffffff',1);
+
+    const hi=`HI-SCORE ${String(Store.get()).padStart(6,'0')}`;
+    drawText(ctx,hi,Math.floor((W-tw(hi,1))/2),120,P[9],1);
+
+    // demo enemies row
+    for(const e of this.demoEnemies){
+      const pre=e.t==='walker'?'ea':e.t==='shooter'?'eb':'ec';
+      drawSprite(ctx,`${pre}${e.f}`,e.x,e.y);
+    }
+
+    // controls
+    const cy=H-32;
+    drawText(ctx,'ARROWS/WASD: MOVE',8,cy,'#444466',1);
+    drawText(ctx,'MOUSE AIM  CLICK FIRE',8,cy+10,'#444466',1);
+    drawText(ctx,'KILL ALL ENEMIES TO ADVANCE',8,cy+20,'#333355',1);
+
+    // player demo
+    drawSprite(ctx,'pd0',W/2,H-24);
+  }
+}
+
+// ── GAME SCENE ────────────────────────────────────────────────────────────────
+class GameScene {
+  constructor(li,carryScore=0){
+    this.player=new Player();
+    this.bullets=[]; this.enemies=[]; this.parts=[];
+    this.score=carryScore;
+    this.spawn=new SpawnSystem();
+    this.flash=0;
+    this.li=li;
+    this._initLevel(li);
+  }
+  _initLevel(li){
+    const lv=LEVELS[li];
+    this.lv=lv; this.li=li;
+    this.enemies=[]; this.bullets=[]; this.parts=[];
+    this.player.reset();
+    this.player.ammo=lv.ammo; this.player.maxAmmo=lv.ammo;
+    this.spawn.reset(lv.waves,lv.mult);
+    this.flash=0; this.done=false; this.doneTimer=0;
+  }
+  update(dt){
+    if(this.player.dead&&this.player.deadTimer>1.3){ goGameOver(this.score); return; }
+    if(this.done) return;
+
+    const prevHp=this.player.hp;
+    this.player.update(dt,this.bullets);
+    if(this.player.hp<prevHp) this.flash=0.2;
+    if(this.flash>0) this.flash-=dt;
+
+    for(const b of this.bullets) b.update(dt);
+    this.bullets=this.bullets.filter(b=>b.active);
+    for(const e of this.enemies) e.update(dt,this.player.x,this.player.y,this.bullets,this.parts);
+    this.enemies=this.enemies.filter(e=>e.active);
+    for(const p of this.parts) p.update(dt);
+    this.parts=this.parts.filter(p=>p.active);
+
+    // player bullets → enemies
+    for(const b of this.bullets){
+      if(b.owner!=='player') continue;
+      for(const e of this.enemies){
+        if(e.dead) continue;
+        if(overlap(b.x,b.y,3,3,e.x,e.y,12,12)){
+          const killed=e.hit(b.dmg,this.parts); b.active=false;
+          if(killed) this.score+=e.type==='charger'?150:e.type==='shooter'?100:50;
+          break;
+        }
+      }
+    }
+    // enemy bullets → player
+    for(const b of this.bullets){
+      if(b.owner!=='enemy') continue;
+      if(overlap(b.x,b.y,3,3,this.player.x,this.player.y,12,14)){
+        this.player.hit(b.dmg); b.active=false;
+        burst(this.player.x,this.player.y,[P[14],'#ff8888'],this.parts,4);
+      }
+    }
+    // enemy contact
+    for(const e of this.enemies){
+      if(e.dead||(e.type==='shooter')) continue;
+      if(overlap(e.x,e.y,12,12,this.player.x,this.player.y,12,14))
+        this.player.hit(5*dt);
+    }
+
+    this.spawn.update(dt,this.enemies);
+
+    if(this.spawn.done&&this.enemies.length===0&&!this.player.dead&&!this.done){
+      this.done=true; this.doneTimer=0;
+    }
+    if(this.done&&!this.player.dead){ this.doneTimer+=dt; if(this.doneTimer>0.5) goTransition(this.score,this.li); }
+  }
+  draw(){
+    const lv=this.lv;
+    ctx.fillStyle=lv.floor; ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle=lv.grid; ctx.lineWidth=0.5;
+    for(let x=0;x<W;x+=16){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+    for(let y=0;y<H;y+=16){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+
+    for(const p of this.parts) p.draw(ctx);
+    for(const b of this.bullets) if(b.active) b.draw(ctx);
+    for(const e of this.enemies) e.draw(ctx);
+    if(!this.player.dead) this.player.draw(ctx);
+    else {
+      // draw dead player (splat)
+      ctx.globalAlpha=Math.max(0,1-this.player.deadTimer*1.5);
+      drawSprite(ctx,'pd0',this.player.x,this.player.y);
+      ctx.globalAlpha=1;
+    }
+
+    if(this.flash>0){ ctx.fillStyle=`rgba(255,0,0,${this.flash*0.45})`; ctx.fillRect(0,0,W,H); }
+
+    this._hud();
+  }
+  _hud(){
+    const pl=this.player, lv=this.lv;
+    // HP bar
+    ctx.fillStyle='#0d0d0d'; ctx.fillRect(5,3,84,10);
+    const hw=Math.floor(82*(pl.hp/pl.maxHp));
+    ctx.fillStyle=pl.hp>50?P[13]:pl.hp>25?P[9]:P[14]; ctx.fillRect(6,4,hw,8);
+    ctx.strokeStyle='#333'; ctx.lineWidth=1; ctx.strokeRect(5,3,84,10);
+    drawText(ctx,'HP',92,4,'#888888',1);
+
+    // ammo
+    drawText(ctx,`AMMO ${pl.ammo}/${pl.maxAmmo}`,5,16,'#8888aa',1);
+
+    // score
+    const sc=`SCORE ${String(this.score).padStart(6,'0')}`;
+    drawText(ctx,sc,Math.floor((W-tw(sc,1))/2),4,P[9],1);
+
+    // level + wave
+    drawText(ctx,lv.name,W-tw(lv.name,1)-5,4,'#cccccc',1);
+    const wv=`WAVE ${this.spawn.waveNum}/${this.spawn.waveTotal}`;
+    drawText(ctx,wv,W-tw(wv,1)-5,14,'#888888',1);
+
+    // no ammo warning
+    if(pl.ammo===0&&!pl.dead){
+      const na='NO AMMO';
+      drawText(ctx,na,Math.floor((W-tw(na,1))/2),H-16,'#e83030',1);
+    }
+  }
+}
+
+// ── TRANSITION SCENE ─────────────────────────────────────────────────────────
+class TransitionScene {
+  constructor(score,li){ this.score=score; this.li=li; this.t=0; this.disp=0; }
+  update(dt){
+    this.t+=dt;
+    this.disp=Math.min(this.score,this.disp+this.score*dt*1.5);
+    if(this.t>2.8){
+      if(this.li+1<LEVELS.length) goGame(this.li+1,this.score);
+      else goVictory(this.score);
+    }
+  }
+  draw(){
+    ctx.fillStyle='#050510'; ctx.fillRect(0,0,W,H);
+    const lv=LEVELS[this.li];
+    const msg=`${lv.name} CLEAR!`;
+    drawText(ctx,msg,Math.floor((W-tw(msg,2))/2),95,P[9],2);
+    const sc=`SCORE ${String(Math.floor(this.disp)).padStart(6,'0')}`;
+    drawText(ctx,sc,Math.floor((W-tw(sc,1))/2),125,'#ffffff',1);
+    if(this.li+1<LEVELS.length){
+      const nx=`NEXT: ${LEVELS[this.li+1].name}`;
+      drawText(ctx,nx,Math.floor((W-tw(nx,1))/2),145,'#6666aa',1);
+    }
+  }
+}
+
+// ── GAME OVER SCENE ───────────────────────────────────────────────────────────
+class GameOverScene {
+  constructor(score){ this.score=score; this.newHi=Store.set(score); this.blink=true; this.bt=0; }
+  update(dt){
+    this.bt+=dt; if(this.bt>0.5){this.bt=0;this.blink=!this.blink;}
+    if(input.key('KeyR')||input.key('Enter')||input.mouse.justClicked) goGame(0);
+    if(input.key('KeyM')) goMenu();
+  }
+  draw(){
+    ctx.fillStyle='#0a0000'; ctx.fillRect(0,0,W,H);
+    const go='GAME OVER'; const gs=3;
+    drawText(ctx,go,1+Math.floor((W-tw(go,gs))/2),86,'#550000',gs);
+    drawText(ctx,go,Math.floor((W-tw(go,gs))/2),85,P[14],gs);
+    const sc=`SCORE ${String(this.score).padStart(6,'0')}`;
+    drawText(ctx,sc,Math.floor((W-tw(sc,1))/2),120,'#ffffff',1);
+    if(this.newHi) drawText(ctx,'NEW HIGH SCORE!',Math.floor((W-tw('NEW HIGH SCORE!',1))/2),135,P[9],1);
+    if(this.blink){
+      drawText(ctx,'CLICK OR ENTER: RETRY',Math.floor((W-tw('CLICK OR ENTER: RETRY',1))/2),160,'#aaaaaa',1);
+      drawText(ctx,'M: MENU',Math.floor((W-tw('M: MENU',1))/2),173,'#666666',1);
+    }
+    const hi=`HI-SCORE ${String(Store.get()).padStart(6,'0')}`;
+    drawText(ctx,hi,Math.floor((W-tw(hi,1))/2),195,P[9],1);
+  }
+}
+
+// ── VICTORY SCENE ─────────────────────────────────────────────────────────────
+class VictoryScene {
+  constructor(score){ this.score=score; this.newHi=Store.set(score); this.t=0; }
+  update(dt){
+    this.t+=dt;
+    if(this.t>6||input.key('Enter')||input.mouse.justClicked) goMenu();
+  }
+  draw(){
+    ctx.fillStyle='#000a00'; ctx.fillRect(0,0,W,H);
+    const win='YOU WIN!'; const ws=3;
+    drawText(ctx,win,1+Math.floor((W-tw(win,ws))/2),81,'#005500',ws);
+    drawText(ctx,win,Math.floor((W-tw(win,ws))/2),80,P[13],ws);
+    const sc=`FINAL SCORE ${String(this.score).padStart(6,'0')}`;
+    drawText(ctx,sc,Math.floor((W-tw(sc,1))/2),125,'#ffffff',1);
+    if(this.newHi) drawText(ctx,'NEW HIGH SCORE!',Math.floor((W-tw('NEW HIGH SCORE!',1))/2),140,P[9],1);
+    drawText(ctx,'CLICK OR ENTER TO CONTINUE',Math.floor((W-tw('CLICK OR ENTER TO CONTINUE',1))/2),165,'#446644',1);
+  }
+}
+
+// ── MAIN LOOP ─────────────────────────────────────────────────────────────────
+let lastT=0, paused=false;
+document.addEventListener('visibilitychange',()=>{ paused=document.hidden; if(!paused)lastT=0; });
+
+function loop(ts){
+  requestAnimationFrame(loop);
+  if(paused) return;
+  if(lastT===0){lastT=ts;return;}
+  const dt=Math.min((ts-lastT)/1000,0.05);
+  lastT=ts;
+  scene.update(dt);
+  scene.draw();
+  input.flush();
+}
+
+input.init();
+goMenu();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

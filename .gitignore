@@ -1,0 +1,7 @@
+# Claude Code local settings (personal overrides, not for sharing)
+.claude/settings.local.json
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
