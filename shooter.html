@@ -293,6 +293,7 @@ const input = {
     window.addEventListener('keydown', e=>{
       this.keys.add(e.code);
       if(PREVENT_KEYS.has(e.code)) e.preventDefault();
+      Sound.init();
     });
     window.addEventListener('keyup', e=> this.keys.delete(e.code));
     const updatePos = e=>{
@@ -301,11 +302,61 @@ const input = {
       this.mouse.y = (e.clientY-r.top)*(H/r.height);
     };
     window.addEventListener('mousemove', updatePos);
-    window.addEventListener('mousedown', e=>{ updatePos(e); this.mouse.justClicked=true; });
+    window.addEventListener('mousedown', e=>{ updatePos(e); this.mouse.justClicked=true; Sound.init(); });
     this._canvas.addEventListener('contextmenu', e=>e.preventDefault());
   },
   flush(){ this.mouse.justClicked=false; },
   key(c){ return this.keys.has(c); }
+};
+
+// ── SOUND ─────────────────────────────────────────────────────────────────────
+const Sound = {
+  _c: null,
+  init(){
+    if(this._c) return;
+    try{ this._c = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){}
+  },
+  // Play an oscillator note: type, start freq, volume, duration, optional end freq, optional start delay
+  _osc(type, freq, vol, dur, freqEnd, delay=0){
+    const c=this._c; if(!c) return;
+    const t=c.currentTime+delay;
+    const o=c.createOscillator(), g=c.createGain();
+    o.type=type;
+    o.frequency.setValueAtTime(freq,t);
+    if(freqEnd) o.frequency.exponentialRampToValueAtTime(freqEnd,t+dur);
+    g.gain.setValueAtTime(vol,t);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(g); g.connect(c.destination);
+    o.start(t); o.stop(t+dur+0.01);
+  },
+  // Filtered white noise burst
+  _noise(vol, dur, filterHz=400, delay=0){
+    const c=this._c; if(!c) return;
+    const t=c.currentTime+delay;
+    const len=Math.ceil(c.sampleRate*dur);
+    const buf=c.createBuffer(1,len,c.sampleRate);
+    const d=buf.getChannelData(0); for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+    const src=c.createBufferSource(), f=c.createBiquadFilter(), g=c.createGain();
+    src.buffer=buf; f.type='bandpass'; f.frequency.setValueAtTime(filterHz,t);
+    g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    src.start(t); src.stop(t+dur);
+  },
+  shoot(){    this._osc('square',880,0.18,0.08,440); },
+  enemyDie(){ this._noise(0.28,0.22,350); this._osc('square',220,0.15,0.2,50); },
+  playerHit(){ this._osc('square',160,0.35,0.16,55); },
+  ammoGet(){
+    this._osc('square',440,0.18,0.09);
+    this._osc('square',660,0.18,0.1,0,0.09);
+  },
+  levelClear(){
+    [523,659,784,1047].forEach((f,i)=>this._osc('square',f,0.22,0.14,0,i*0.14));
+  },
+  gameOver(){
+    this._osc('square',440,0.28,1.5,50);
+    this._noise(0.15,0.5,180,0.3);
+  },
+  menuStart(){ this._osc('square',660,0.15,0.06); },
 };
 
 // ── ENTITIES ──────────────────────────────────────────────────────────────────
@@ -343,7 +394,7 @@ class Player {
     if(input.mouse.justClicked && this.shootCD<=0 && this.ammo>0){
       const ang=Math.atan2(input.mouse.y-this.y, input.mouse.x-this.x);
       bullets.push(new Bullet(this.x,this.y,ang,'player',25));
-      this.ammo--; this.shootCD=0.18;
+      this.ammo--; this.shootCD=0.18; Sound.shoot();
     }
     if(this.hp<=0){ this.dead=true; this.hp=0; }
   }
@@ -560,7 +611,7 @@ class MenuScene {
     this.bt+=dt; if(this.bt>0.5){this.bt=0;this.blink=!this.blink;}
     for(const s of this.stars){s.y+=s.spd;if(s.y>H){s.y=0;s.x=Math.random()*W;}}
     for(const e of this.demoEnemies){e.ft+=dt;if(e.ft>0.15){e.ft=0;e.f=(e.f+1)%4;}}
-    if(input.key('Enter')||input.mouse.justClicked) goGame(0);
+    if(input.key('Enter')||input.mouse.justClicked){ Sound.menuStart(); goGame(0); }
   }
   draw(){
     ctx.fillStyle='#060612'; ctx.fillRect(0,0,W,H);
@@ -622,7 +673,7 @@ class GameScene {
 
     const prevHp=this.player.hp;
     this.player.update(dt,this.bullets);
-    if(this.player.hp<prevHp) this.flash=0.2;
+    if(this.player.hp<prevHp){ this.flash=0.2; Sound.playerHit(); }
     if(this.flash>0) this.flash-=dt;
 
     for(const b of this.bullets) b.update(dt);
@@ -640,6 +691,7 @@ class GameScene {
         if(overlap(b.x,b.y,3,3,e.x,e.y,12,12)){
           const killed=e.hit(b.dmg,this.parts); b.active=false;
           if(killed){
+            Sound.enemyDie();
             this.score+=e.type==='charger'?150:e.type==='shooter'?100:50;
             if(Math.random()<0.33) this.ammoPacks.push(new AmmoPack(e.x,e.y));
           }
@@ -653,7 +705,7 @@ class GameScene {
       a.update(dt);
       if(a.active && overlap(a.x,a.y,10,8,this.player.x,this.player.y,12,14)){
         this.player.ammo=Math.min(this.player.maxAmmo,this.player.ammo+5);
-        a.active=false;
+        a.active=false; Sound.ammoGet();
         burst(a.x,a.y,[P[9],'#ffff88','#aaaa00'],this.parts,6);
       }
     }
@@ -676,7 +728,7 @@ class GameScene {
     this.spawn.update(dt,this.enemies);
 
     if(this.spawn.done&&this.enemies.length===0&&!this.player.dead&&!this.done){
-      this.done=true; this.doneTimer=0;
+      this.done=true; this.doneTimer=0; Sound.levelClear();
     }
     if(this.done&&!this.player.dead){ this.doneTimer+=dt; if(this.doneTimer>0.5) goTransition(this.score,this.li); }
   }
@@ -759,7 +811,7 @@ class TransitionScene {
 
 // ── GAME OVER SCENE ───────────────────────────────────────────────────────────
 class GameOverScene {
-  constructor(score){ this.score=score; this.newHi=Store.set(score); this.blink=true; this.bt=0; }
+  constructor(score){ this.score=score; this.newHi=Store.set(score); this.blink=true; this.bt=0; Sound.gameOver(); }
   update(dt){
     this.bt+=dt; if(this.bt>0.5){this.bt=0;this.blink=!this.blink;}
     if(input.key('KeyR')||input.key('Enter')||input.mouse.justClicked) goGame(0);
