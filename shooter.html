@@ -406,6 +406,25 @@ function burst(x,y,cols,parts,count=10){
   }
 }
 
+// ── AMMO PACK ─────────────────────────────────────────────────────────────────
+class AmmoPack {
+  constructor(x,y){ this.x=x; this.y=y; this.active=true; this.life=10; this.bt=0; }
+  update(dt){ this.bt+=dt; this.life-=dt; if(this.life<=0)this.active=false; }
+  draw(ctx){
+    if(this.life<3&&Math.floor(this.bt*7)%2===0) return; // blink when expiring
+    const x=Math.floor(this.x), y=Math.floor(this.y);
+    // crate body
+    ctx.fillStyle='#665500'; ctx.fillRect(x-7,y-5,14,10);
+    ctx.fillStyle=P[9];      ctx.fillRect(x-6,y-4,12,8);
+    // cross symbol
+    ctx.fillStyle='#443300';
+    ctx.fillRect(x-5,y-1,10,2);  // horizontal bar
+    ctx.fillRect(x-1,y-4,2,8);   // vertical bar
+    // shine
+    ctx.fillStyle='#ffff99'; ctx.fillRect(x-5,y-4,4,1);
+  }
+}
+
 class Enemy {
   constructor(x,y,type,mult){
     this.x=x; this.y=y; this.type=type;
@@ -581,7 +600,7 @@ class MenuScene {
 class GameScene {
   constructor(li,carryScore=0){
     this.player=new Player();
-    this.bullets=[]; this.enemies=[]; this.parts=[];
+    this.bullets=[]; this.enemies=[]; this.parts=[]; this.ammoPacks=[];
     this.score=carryScore;
     this.spawn=new SpawnSystem();
     this.flash=0;
@@ -591,7 +610,7 @@ class GameScene {
   _initLevel(li){
     const lv=LEVELS[li];
     this.lv=lv; this.li=li;
-    this.enemies=[]; this.bullets=[]; this.parts=[];
+    this.enemies=[]; this.bullets=[]; this.parts=[]; this.ammoPacks=[];
     this.player.reset();
     this.player.ammo=lv.ammo; this.player.maxAmmo=lv.ammo;
     this.spawn.reset(lv.waves,lv.mult);
@@ -620,11 +639,25 @@ class GameScene {
         if(e.dead) continue;
         if(overlap(b.x,b.y,3,3,e.x,e.y,12,12)){
           const killed=e.hit(b.dmg,this.parts); b.active=false;
-          if(killed) this.score+=e.type==='charger'?150:e.type==='shooter'?100:50;
+          if(killed){
+            this.score+=e.type==='charger'?150:e.type==='shooter'?100:50;
+            if(Math.random()<0.33) this.ammoPacks.push(new AmmoPack(e.x,e.y));
+          }
           break;
         }
       }
     }
+    // ammo packs: update lifetime + pickup collision
+    for(const a of this.ammoPacks){
+      if(!a.active) continue;
+      a.update(dt);
+      if(a.active && overlap(a.x,a.y,10,8,this.player.x,this.player.y,12,14)){
+        this.player.ammo=Math.min(this.player.maxAmmo,this.player.ammo+5);
+        a.active=false;
+        burst(a.x,a.y,[P[9],'#ffff88','#aaaa00'],this.parts,6);
+      }
+    }
+    this.ammoPacks=this.ammoPacks.filter(a=>a.active);
     // enemy bullets → player
     for(const b of this.bullets){
       if(b.owner!=='enemy') continue;
@@ -654,6 +687,7 @@ class GameScene {
     for(let x=0;x<W;x+=16){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
     for(let y=0;y<H;y+=16){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
 
+    for(const a of this.ammoPacks) a.draw(ctx);
     for(const p of this.parts) p.draw(ctx);
     for(const b of this.bullets) if(b.active) b.draw(ctx);
     for(const e of this.enemies) e.draw(ctx);
