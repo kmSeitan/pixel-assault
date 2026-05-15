@@ -280,20 +280,29 @@ function drawText(ctx, str, x, y, color, sc=1){
 function tw(str, sc=1){ return str.length*6*sc; }
 
 // ── INPUT ─────────────────────────────────────────────────────────────────────
+const PREVENT_KEYS = new Set([
+  'ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
+  'KeyW','KeyA','KeyS','KeyD','Space','Tab'
+]);
 const input = {
   keys: new Set(),
   mouse: {x:W/2,y:H/2,justClicked:false},
+  _canvas: null,
   init(){
-    window.addEventListener('keydown', e=>{ this.keys.add(e.code); e.preventDefault(); });
-    window.addEventListener('keyup',   e=> this.keys.delete(e.code));
-    const canvas = document.getElementById('c');
-    window.addEventListener('mousemove', e=>{
-      const r = canvas.getBoundingClientRect();
+    this._canvas = document.getElementById('c');
+    window.addEventListener('keydown', e=>{
+      this.keys.add(e.code);
+      if(PREVENT_KEYS.has(e.code)) e.preventDefault();
+    });
+    window.addEventListener('keyup', e=> this.keys.delete(e.code));
+    const updatePos = e=>{
+      const r = this._canvas.getBoundingClientRect();
       this.mouse.x = (e.clientX-r.left)*(W/r.width);
       this.mouse.y = (e.clientY-r.top)*(H/r.height);
-    });
-    window.addEventListener('mousedown', ()=> this.mouse.justClicked=true);
-    canvas.addEventListener('contextmenu', e=>e.preventDefault());
+    };
+    window.addEventListener('mousemove', updatePos);
+    window.addEventListener('mousedown', e=>{ updatePos(e); this.mouse.justClicked=true; });
+    this._canvas.addEventListener('contextmenu', e=>e.preventDefault());
   },
   flush(){ this.mouse.justClicked=false; },
   key(c){ return this.keys.has(c); }
